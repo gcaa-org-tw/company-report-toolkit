@@ -445,7 +445,7 @@ async function gotoPage (page: number) {
   if (page < props.report.totalPages) {
     loadPage(page + 1)
   }
-  if (anchorTop) {
+  if (anchorTop !== undefined) {
     scrollerEle.value.scrollTo({ top: anchorTop })
   }
   await promise
