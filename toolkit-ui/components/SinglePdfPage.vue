@@ -100,39 +100,43 @@ function renderPdf () {
   }
 
   const eventBus = new pdfjsViewer.EventBus()
-
-  const viewerConfig = {
+  const linkService = new pdfjsViewer.PDFLinkService({ eventBus })
+  const pdfSinglePageViewer = new pdfjsViewer.PDFSinglePageViewer({
     container: pageEle.value.parentElement,
     viewer: pageEle.value,
     eventBus,
-    linkService: new pdfjsViewer.PDFLinkService({ eventBus }),
-    findController: null,
+    linkService,
+    // A cached page may match a later search even if it starts without a query.
+    findController: new pdfjsViewer.PDFFindController({ eventBus, linkService }),
     removePageBorders: true
-  }
+  })
+  linkService.setViewer(pdfSinglePageViewer)
 
-  if (props.highlight) {
-    viewerConfig.findController = new pdfjsViewer.PDFFindController({
-      eventBus,
-      linkService: viewerConfig.linkService
-    })
-  }
-
-  const pdfSinglePageViewer = new pdfjsViewer.PDFSinglePageViewer(viewerConfig)
-  viewerConfig.linkService.setViewer(pdfSinglePageViewer)
-
-  eventBus.on('pagesinit', () => {
-    setScale(props.scale)
-
-    if (props.highlight) {
+  function updateHighlight (query: string, previous?: string) {
+    if (!pdfViewer.value) {
+      return // pagesinit will use the latest query
+    }
+    if (previous) {
+      eventBus.dispatch('findbarclose')
+    }
+    if (query) {
       eventBus.dispatch('find', {
         type: '',
-        query: props.highlight,
+        query,
         phraseSearch: true,
         highlightAll: true
       })
-    } else {
+    } else if (!previous || pdfSinglePageViewer.currentPageNumber !== props.page) {
       switchPage(props.page)
     }
+  }
+
+  watch(() => props.highlight, updateHighlight)
+
+  eventBus.on('pagesinit', () => {
+    pdfViewer.value = pdfSinglePageViewer
+    setScale(props.scale)
+    updateHighlight(props.highlight)
     emit('loaded')
   })
 
@@ -152,9 +156,7 @@ function renderPdf () {
   })
 
   pdfSinglePageViewer.setDocument(props.document)
-  viewerConfig.linkService.setDocument(props.document, null)
-
-  pdfViewer.value = pdfSinglePageViewer
+  linkService.setDocument(props.document, null)
 }
 
 onMounted(renderPdf)

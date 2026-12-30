@@ -37,7 +37,7 @@
           v-else
           v-bind="cursor.pdf"
           :class="[`thePage--${index + 1}`]"
-          :highlight="cursor.highlight"
+          :highlight="matchedPages.includes(index + 1) ? normalizedHighlight : ''"
           :page-anchor="pageAnchor"
           :click-anchor="clickAnchor"
           :scale="pdfScale.scale"
@@ -383,8 +383,7 @@ async function loadPage (pageIndex: number, { forceLoad = false, anchor = 0 } = 
   if (!pages.value[zeroPageIndex]) {
     const pdf = await preparePdf(pageIndex)
     pages.value[zeroPageIndex] = {
-      pdf: shallowRef(pdf),
-      highlight: props.matchedPages.includes(pageIndex) ? normalizedHighlight.value : ''
+      pdf: shallowRef(pdf)
     }
   }
 
@@ -453,7 +452,6 @@ async function gotoPage (page: number) {
   curPageIndex.value = page
 }
 
-// TODO: watch highlight
 // TODO: page change in short period
 watch(() => props.page, async () => {
   await gotoPage(props.page)
