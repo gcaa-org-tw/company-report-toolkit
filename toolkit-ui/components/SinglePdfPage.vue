@@ -17,10 +17,6 @@ const props = defineProps({
     type: Number,
     default: 0
   },
-  clickAnchor: {
-    type: Array,
-    default: () => []
-  },
   highlight: {
     type: String,
     default: ''
@@ -60,28 +56,15 @@ function setScale (scale: number): void {
   if (viewer) {
     const scroller = viewer.container.parentElement
     const { scrollTop, scrollLeft } = scroller
-    const previousScale = viewer.currentScale
-    const newScale = scale / pdf2CssUnits.value
-
-    // PDF.js can scroll synchronously when setting the scale or showing the
-    // initial page of a chunk. Never restore an old position on a timer.
-    viewer.currentScale = newScale
+    // PDF.js can scroll synchronously during pagesinit or a scale change.
+    // Only the parent handles pointer offsets for the shared viewport.
+    viewer.currentScale = scale / pdf2CssUnits.value
     if (viewer.currentPageNumber !== props.page) {
       viewer.currentPageNumber = props.page
     }
     if (props.noScroll) {
       scroller.scrollTop = scrollTop
       scroller.scrollLeft = scrollLeft
-    }
-
-    if (props.clickAnchor.length !== 0) {
-      const scaleDiff = (newScale / previousScale) - 1
-      const rect = scroller.getBoundingClientRect()
-      const scrollAnchorX = props.clickAnchor[0] - rect.left
-      const scrollAnchorY = props.clickAnchor[1] - rect.top
-
-      scroller.scrollLeft += scrollAnchorX * scaleDiff
-      scroller.scrollTop += scrollAnchorY * scaleDiff
     }
   }
 }
