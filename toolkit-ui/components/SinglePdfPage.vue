@@ -17,10 +17,6 @@ const props = defineProps({
     type: Number,
     default: 0
   },
-  clickAnchor: {
-    type: Array,
-    default: () => []
-  },
   highlight: {
     type: String,
     default: ''
@@ -55,39 +51,20 @@ const pdf2CssUnits = computed(() => {
   return _.get(window, 'pdfjsLib.PixelsPerInch.PDF_TO_CSS_UNITS', 1)
 })
 
-function switchPage (page, top = 0) {
-  // force disable scroll T___T
-  // pdf.js v3 doesn't allow to disable scroll on scale change
-  if (pdfViewer.value) {
-    const scroller = pdfViewer.value.container.parentElement
-    top = props.pageAnchor || top || scroller.scrollTop
-    pdfViewer.value.currentPageNumber = page
-    if (top) {
-      scroller.scrollTo({ top })
-      // TODO: resolve the magic number
-      // we are waiting for pdf.js stop scroll..
-      setTimeout(() => {
-        scroller.scrollTo({ top })
-      }, 400)
-    }
-  }
-}
-
 function setScale (scale: number): void {
-  if (pdfViewer.value) {
-    const previousScale = pdfViewer.value.currentScale
-    const newScale = scale / pdf2CssUnits.value
-    pdfViewer.value.currentScale = newScale
-
-    if (props.clickAnchor.length !== 0) {
-      const scroller = pdfViewer.value.container.parentElement
-      const scaleDiff = (newScale / previousScale) - 1
-      const rect = scroller.getBoundingClientRect()
-      const scrollAnchorX = props.clickAnchor[0] - rect.left
-      const scrollAnchorY = props.clickAnchor[1] - rect.top
-
-      scroller.scrollLeft += scrollAnchorX * scaleDiff
-      scroller.scrollTop += scrollAnchorY * scaleDiff
+  const viewer = pdfViewer.value
+  if (viewer) {
+    const scroller = viewer.container.parentElement
+    const { scrollTop, scrollLeft } = scroller
+    // PDF.js can scroll synchronously during pagesinit or a scale change.
+    // Only the parent handles pointer offsets for the shared viewport.
+    viewer.currentScale = scale / pdf2CssUnits.value
+    if (viewer.currentPageNumber !== props.page) {
+      viewer.currentPageNumber = props.page
+    }
+    if (props.noScroll) {
+      scroller.scrollTop = scrollTop
+      scroller.scrollLeft = scrollLeft
     }
   }
 }
@@ -100,61 +77,68 @@ function renderPdf () {
   }
 
   const eventBus = new pdfjsViewer.EventBus()
+  const linkService = new pdfjsViewer.PDFLinkService({ eventBus })
 
-  const viewerConfig = {
+  // Each view shows one fixed page of a shared chunk. A find can select a
+  // different page, and even assigning the same page scrolls the viewer.
+  const findController = new pdfjsViewer.PDFFindController({
+    eventBus,
+    linkService: {
+      get pagesCount () { return linkService.pagesCount },
+      get page () { return props.page },
+      set page (page: number) {
+        if (!props.noScroll && page === props.page) {
+          linkService.page = page
+        }
+      }
+    }
+  })
+  // The text layer also scrolls the selected match independently of page navigation.
+  const scrollMatchIntoView = findController.scrollMatchIntoView.bind(findController)
+  findController.scrollMatchIntoView = (match) => {
+    if (!props.noScroll) {
+      scrollMatchIntoView(match)
+    }
+  }
+
+  const pdfSinglePageViewer = new pdfjsViewer.PDFSinglePageViewer({
     container: pageEle.value.parentElement,
     viewer: pageEle.value,
     eventBus,
-    linkService: new pdfjsViewer.PDFLinkService({ eventBus }),
-    findController: null,
+    linkService,
+    findController,
     removePageBorders: true
-  }
+  })
+  linkService.setViewer(pdfSinglePageViewer)
 
-  if (props.highlight) {
-    viewerConfig.findController = new pdfjsViewer.PDFFindController({
-      eventBus,
-      linkService: viewerConfig.linkService
-    })
-  }
-
-  const pdfSinglePageViewer = new pdfjsViewer.PDFSinglePageViewer(viewerConfig)
-  viewerConfig.linkService.setViewer(pdfSinglePageViewer)
-
-  eventBus.on('pagesinit', () => {
-    setScale(props.scale)
-
-    if (props.highlight) {
+  function updateHighlight (query: string, previous?: string) {
+    if (!pdfViewer.value) {
+      return // pagesinit will use the latest query
+    }
+    if (previous) {
+      eventBus.dispatch('findbarclose')
+    }
+    if (query) {
       eventBus.dispatch('find', {
         type: '',
-        query: props.highlight,
+        query,
         phraseSearch: true,
         highlightAll: true
       })
-    } else {
-      switchPage(props.page)
     }
+  }
+
+  watch(() => props.highlight, updateHighlight)
+
+  eventBus.on('pagesinit', () => {
+    pdfViewer.value = pdfSinglePageViewer
+    setScale(props.scale)
+    updateHighlight(props.highlight)
     emit('loaded')
   })
 
-  eventBus.on('updatefindcontrolstate', ({ source }) => {
-    // FindState.NOT_FOUND === 1
-    if (source._offset.pageIdx !== props.page - 1) {
-      setTimeout(() => {
-        switchPage(props.page)
-      })
-    }
-  })
-
-  eventBus.on('updatetextlayermatches', () => {
-    if (pdfSinglePageViewer.currentPageNumber !== props.page) {
-      pdfSinglePageViewer._setCurrentPageNumber(props.page)
-    }
-  })
-
   pdfSinglePageViewer.setDocument(props.document)
-  viewerConfig.linkService.setDocument(props.document, null)
-
-  pdfViewer.value = pdfSinglePageViewer
+  linkService.setDocument(props.document, null)
 }
 
 onMounted(renderPdf)

@@ -37,9 +37,8 @@
           v-else
           v-bind="cursor.pdf"
           :class="[`thePage--${index + 1}`]"
-          :highlight="cursor.highlight"
+          :highlight="matchedPages.includes(index + 1) ? normalizedHighlight : ''"
           :page-anchor="pageAnchor"
-          :click-anchor="clickAnchor"
           :scale="pdfScale.scale"
           @visible="handlePageVisible(index + 1)"
           @wheel="handleZoomLevelMouseScroll"
@@ -112,7 +111,6 @@ const isLibLoaded = ref(false)
 const pdfLibTimer = ref<number | undefined>(undefined)
 const pageLoadQueue = ref<number[]>([])
 const pageAnchor = ref(0)
-const clickAnchor = ref<number[]>([])
 const pageChunk = shallowRef<any>({})
 const pages = ref<any>([null])
 
@@ -383,8 +381,7 @@ async function loadPage (pageIndex: number, { forceLoad = false, anchor = 0 } = 
   if (!pages.value[zeroPageIndex]) {
     const pdf = await preparePdf(pageIndex)
     pages.value[zeroPageIndex] = {
-      pdf: shallowRef(pdf),
-      highlight: props.matchedPages.includes(pageIndex) ? normalizedHighlight.value : ''
+      pdf: shallowRef(pdf)
     }
   }
 
@@ -406,6 +403,7 @@ const loadPageSlowly = _.debounce((pageIndex: number) => {
 const isMounted = useMounted()
 // const { width: pageWidth } = useWindowSize()
 const scrollerEle = ref(null)
+let navigationId = 0
 
 watchOnce(
   () => {
@@ -435,6 +433,7 @@ function manualSetPage (page: number) {
 }
 
 async function gotoPage (page: number) {
+  navigationId++
   // in is2Page, we will get p2.5 for logical p3
   // set it to physical p2
   page = Math.floor(page)
@@ -446,14 +445,13 @@ async function gotoPage (page: number) {
   if (page < props.report.totalPages) {
     loadPage(page + 1)
   }
-  if (anchorTop) {
+  if (anchorTop !== undefined) {
     scrollerEle.value.scrollTo({ top: anchorTop })
   }
   await promise
   curPageIndex.value = page
 }
 
-// TODO: watch highlight
 // TODO: page change in short period
 watch(() => props.page, async () => {
   await gotoPage(props.page)
@@ -489,19 +487,31 @@ function handleZoomLevelKeyDown (event: KeyboardEvent) {
   }
 }
 
-function handleZoomLevelMouseScroll (event: WheelEvent) {
-  if (event.buttons !== 1) {
+async function handleZoomLevelMouseScroll (event: WheelEvent) {
+  const scroller = scrollerEle.value as HTMLElement | null
+  if (event.buttons !== 1 || !scroller || !pdfScale.value) {
     return
   }
   event.preventDefault()
-  const origin = [event.clientX, event.clientY]
-  clickAnchor.value = origin
-
+  const navigation = navigationId
+  const { left, top } = scroller.getBoundingClientRect()
+  const clickAnchor = { x: event.clientX - left, y: event.clientY - top }
+  const previousScale = pdfScale.value.scale
   if (event.deltaY < 0) {
     zoomIn()
   } else {
     zoomOut()
   }
+  const scaleDiff = pdfScale.value.scale / previousScale - 1
+
+  // Apply this wheel event once after all cached pages resize. A page jump
+  // in the same update takes precedence over the pointer adjustment.
+  await nextTick()
+  if (navigation !== navigationId || scroller !== scrollerEle.value) {
+    return
+  }
+  scroller.scrollLeft += clickAnchor.x * scaleDiff
+  scroller.scrollTop += clickAnchor.y * scaleDiff
 }
 // page view
 
